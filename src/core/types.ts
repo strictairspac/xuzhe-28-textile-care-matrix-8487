@@ -10,10 +10,43 @@ export type PlotBlock = { x: number; y: number; width: number; height: number; l
 export type PlotPath = { points: [number, number][]; tone?: Tone }
 export type PlotLayout = { width: number; height: number; blocks?: PlotBlock[]; paths?: PlotPath[] }
 export type Plot = { title: string; unit: string; marks: Mark[]; variant: 'bars' | 'line' | 'range' | 'matrix' | 'stack'; layout?: PlotLayout }
-export type Result = { headline: string; summary: string; metrics: Metric[]; findings: Finding[]; plot: Plot }
 export type Parameters = Record<string, InputValue>
 
+export type SlotKind = 'air' | 'flat' | 'tumble'
+export type ShiftSlots = Record<SlotKind, number>
+export type PlannedBatch = {
+  title: string
+  members: { id: string; name: string }[]
+  weight: number
+  minWater: number
+  program: string
+  dries: number
+  slot?: SlotKind
+}
+export type Result = { headline: string; summary: string; metrics: Metric[]; findings: Finding[]; plot: Plot; batches?: PlannedBatch[] }
+
 export type Role = 'operator' | 'reviewer' | 'reader'
-export type Snapshot = { id: string; at: string; scenario: string; parameters: Parameters; inputs: string[]; result: Result }
-export type Handoff = { runId: string; at: string; note: string }
-export type State = { items: Item[]; runs: Snapshot[]; handoffs: Handoff[]; role: Role }
+export type SnapshotItem = { id: string; name: string; values: Record<string, InputValue> }
+export type Snapshot = { id: string; at: string; scenario: string; parameters: Parameters; inputs: string[]; items: SnapshotItem[]; result: Result }
+
+export type OrderStatus = 'active' | 'cancelled' | 'completed'
+export type OrderBatch = { title: string; members: string[]; weight: number; slot: SlotKind; program: string; minWater: number }
+export type Order = {
+  id: string
+  runId: string
+  at: string
+  note: string
+  status: OrderStatus
+  batches: OrderBatch[]
+  slots: ShiftSlots
+  itemIds: string[]
+  released: boolean
+  doneAt?: string
+}
+export type SlotChange = { batch: string; from?: SlotKind; to: SlotKind }
+export type SignOutcome =
+  | { status: 'signed' }
+  | { status: 'confirm'; changes: SlotChange[] }
+  | { status: 'error'; message: string }
+
+export type State = { items: Item[]; runs: Snapshot[]; orders: Order[]; slots: ShiftSlots; role: Role }

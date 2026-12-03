@@ -1,16 +1,14 @@
-import type { Finding, Item, Parameters, Result } from '../core/types'
+import type { Finding, Item, Parameters, Result, ShiftSlots } from '../core/types'
 import { formBatches, type CareItem } from './batching'
+import { air, flat, tumble, countSlots, planSlots, slotNames, slotSummary } from './slots'
 
-const air = 1
-const flat = 2
-const tumble = 4
 const intensity = ['很柔机洗', '柔和机洗', '标准机洗']
 const drying = new Map([['仅悬挂', air], ['仅平摊', flat], ['仅低温滚筒', tumble], ['悬挂或低温滚筒', air | tumble]])
 const stationDrying = new Map([['晾晒与低温烘干', air | flat | tumble], ['仅自然晾晒', air | flat], ['仅低温滚筒', tumble]])
-const dryName = (dry: number) => dry & air ? '悬挂晾干' : dry & flat ? '平摊晾干' : '低温滚筒'
+const dryAction = (dry: number) => dry & air ? '悬挂晾干' : dry & flat ? '平摊晾干' : '低温滚筒'
 const kg = (weight: number) => weight.toFixed(2) + ' kg'
 
-export function evaluate(items: Item[], parameters: Parameters): Result {
+export function evaluate(items: Item[], parameters: Parameters, remaining: ShiftSlots): Result {
   const available = stationDrying.get(String(parameters.dryer)) ?? (air | flat | tumble)
   const program = parameters.machine === '仅标准' ? 2 : parameters.machine === '标准与柔和' ? 1 : 0
   const enteredCapacity = Number(parameters.load)
@@ -40,13 +38,28 @@ export function evaluate(items: Item[], parameters: Parameters): Result {
   }
 
   const batches = formBatches(ready, capacity)
-  const planned: Finding[] = batches.map(({ condition, members }, index) => ({
-    id: `bath-${index + 1}`,
-    title: `第 ${index + 1} 批 · ${condition.color}`,
-    detail: `${members.map(member => member.item.name).join('、')}。用 ${condition.minWater}°C 的${intensity[program]}，洗后${dryName(condition.dries)}。`,
-    value: kg(condition.weight),
-    tone: 'good',
-  }))
+  const slots = planSlots(batches.map(batch => batch.condition.dries), remaining)
+  const needed = countSlots(slots)
+  const unplaced = slots.filter(slot => !slot).length
+
+  const planned: Finding[] = batches.map(({ condition, members }, index) => {
+    const slot = slots[index]
+    const placement = slot ? `占 1 个${slotNames[slot]}。` : '当前无空位可占。'
+    return {
+      id: `bath-${index + 1}`,
+      title: `第 ${index + 1} 批 · ${condition.color}`,
+      detail: `${members.map(member => member.item.name).join('、')}。用 ${condition.minWater}°C 的${intensity[program]}，洗后${dryAction(condition.dries)}，${placement}`,
+      value: kg(condition.weight),
+      tone: slot ? 'good' : 'warn',
+    }
+  })
+  const shortage: Finding[] = unplaced ? [{
+    id: 'slot-shortage',
+    title: '干燥空位不足',
+    detail: `有 ${unplaced} 批排不进当前空位（余 ${slotSummary(remaining)}）。登记更多晾位或撤单腾位后再签发。`,
+    value: '待腾位',
+    tone: 'warn',
+  }] : []
   return {
     headline: items.length ? `计划 ${batches.length} 批机洗，${hold.length} 件另行处理` : '登记织物洗标后开始合批',
     summary: ready.length > 12 ? '本次队列较长，按重量从大到小填入兼容批次。逐批按指定洗档和干燥方式交接。' : '本班设备与洗标允许的共同条件已列在各批次。手洗、送养护及场地不足的织物单独登记。',
@@ -54,13 +67,23 @@ export function evaluate(items: Item[], parameters: Parameters): Result {
       { label: '可机洗织物', value: `${ready.length} / ${items.length} 件`, detail: '同时具备共同水温、洗档及干燥条件' },
       { label: '本班机洗净重', value: kg(ready.reduce((sum, cloth) => sum + cloth.condition.weight, 0)), detail: '仅累计已排批的干重' },
       { label: '每桶重量上限', value: kg(capacity), detail: '本班设备备料口径' },
+      { label: '本计划需占干燥位', value: slotSummary(needed), detail: `当前空位 ${slotSummary(remaining)}，试算不占位` },
     ],
-    findings: [...planned, ...hold],
+    findings: [...planned, ...shortage, ...hold],
     plot: {
       title: '逐批洗涤载重',
       unit: 'kg',
       variant: 'stack',
-      marks: batches.map((batch, index) => ({ label: `第 ${index + 1} 批 · ${batch.condition.color}`, value: Number(batch.condition.weight.toFixed(2)), limit: capacity, group: dryName(batch.condition.dries) })),
+      marks: batches.map((batch, index) => ({ label: `第 ${index + 1} 批 · ${batch.condition.color}`, value: Number(batch.condition.weight.toFixed(2)), limit: capacity, group: slots[index] ? slotNames[slots[index]!] : '无空位' })),
     },
+    batches: batches.map(({ condition, members }, index) => ({
+      title: `第 ${index + 1} 批 · ${condition.color}`,
+      members: members.map(member => ({ id: member.item.id, name: member.item.name })),
+      weight: Number(condition.weight.toFixed(2)),
+      minWater: condition.minWater,
+      program: intensity[program],
+      dries: condition.dries,
+      slot: slots[index],
+    })),
   }
 }
